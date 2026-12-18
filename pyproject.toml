@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auditd-triage"
-version = "0.2.0"
-description = "Offline triage of Linux auditd logs for rule tampering, identity switches, AVC denials, sensitive watches and suspicious tools."
+version = "0.3.0"
+description = "Offline triage of Linux auditd logs and Auditbeat/ECS JSON for rule tampering, identity switches, AVC denials, sensitive watches and suspicious tools."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ciberespai Team" }]
-keywords = ["auditd", "linux", "audit", "logs", "triage", "security", "cli"]
+keywords = ["auditd", "linux", "audit", "logs", "triage", "security", "cli", "sarif", "correlation", "ci"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

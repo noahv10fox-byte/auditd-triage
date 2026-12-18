@@ -144,11 +144,28 @@ def parse_auditbeat(text: str, source: str = "<stdin>") -> ParsedAuditLog:
                 if field_text is not None:
                     fields[str(key)] = field_text
         for key, value in item.items():
-            if key in {"auditd", "event"}:
+            if key in {"auditd", "event", "process", "user", "host", "@timestamp"}:
                 continue
             text_value = _text_field(value)
             if text_value is not None and str(key) not in fields:
                 fields[str(key)] = text_value
+        process = item.get("process")
+        if isinstance(process, dict):
+            for source_key, target_key in (("name", "comm"), ("executable", "exe"), ("pid", "pid")):
+                value = _text_field(process.get(source_key))
+                if value is not None:
+                    fields.setdefault(target_key, value)
+            args = process.get("args")
+            if isinstance(args, list):
+                rendered = " ".join(str(arg) for arg in args if str(arg).strip())
+                if rendered:
+                    fields.setdefault("args", rendered)
+        user = item.get("user")
+        if isinstance(user, dict):
+            for source_key, target_key in (("id", "uid"), ("name", "user")):
+                value = _text_field(user.get(source_key))
+                if value is not None:
+                    fields.setdefault(target_key, value)
         event = item.get("event")
         action = event.get("action") if isinstance(event, dict) else None
         event_type: str | None = (

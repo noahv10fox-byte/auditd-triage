@@ -10,7 +10,12 @@ from typing import Any
 
 from auditd_triage import __version__
 from auditd_triage.analyzer import analyze
-from auditd_triage.gate import add_common_arguments, finish_output
+from auditd_triage.gate import (
+    add_common_arguments,
+    finish_output,
+    load_config,
+    resolve_min_severity,
+)
 from auditd_triage.parser import (
     ParsedAuditLog,
     looks_like_auditbeat,
@@ -30,9 +35,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("files", nargs="+", help="auditd log or Auditbeat JSON lines files.")
     parser.add_argument(
         "--input-format",
-        choices=("auto", "auditd", "auditbeat"),
+        choices=("auto", "auditd", "auditbeat", "syslog"),
         default="auto",
-        help="Input format: auditd text or Auditbeat/ECS JSON lines (default: auto).",
+        help=(
+            "Input format: auditd text, syslog-prefixed auditd, or Auditbeat/ECS JSON "
+            "(default: auto)."
+        ),
     )
     add_common_arguments(parser, __version__, PROG)
     return parser
@@ -60,6 +68,12 @@ def render_text(result: dict[str, Any]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    min_severity = resolve_min_severity(args, config)
     parsed = ParsedAuditLog()
     errors: list[dict[str, str]] = []
     scanned = 0
@@ -79,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             merge(parsed, parse_auditbeat(text, source=raw_path))
         else:
             merge(parsed, parse_text(text, source=raw_path))
-    result = analyze(parsed.records, min_severity=args.min_severity)
+    result = analyze(parsed.records, min_severity=min_severity)
     result["summary"]["malformed_lines"] = len(parsed.malformed_lines)
     return finish_output(
         result,
@@ -89,4 +103,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         render_text,
         scanned=scanned,
         errors=errors,
+        config=config,
     )

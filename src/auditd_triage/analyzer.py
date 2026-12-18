@@ -11,18 +11,33 @@ SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 SENSITIVE_TOOLS = {
     "base32",
     "base64",
+    "capsh",
+    "chroot",
+    "crictl",
+    "ctr",
+    "docker",
     "gdb",
     "insmod",
+    "kexec",
     "ltrace",
     "modprobe",
+    "mount",
     "nc",
     "ncat",
     "netcat",
+    "nsenter",
+    "podman",
+    "runc",
     "setcap",
+    "setpriv",
     "socat",
     "strace",
+    "umount",
+    "unshare",
     "xxd",
 }
+TEMP_PREFIXES = ("/tmp/", "/var/tmp/", "/dev/shm/")
+LOADER_TOKENS = ("LD_PRELOAD=", "LD_LIBRARY_PATH=", "/etc/ld.so.preload")
 CREDENTIAL_TOOLS = {
     "cachedump",
     "gsecdump",
@@ -116,6 +131,7 @@ def analyze(records: list[AuditRecord], min_severity: str = "low") -> dict[str, 
 
     counts: dict[str, int] = defaultdict(int)
     examples: dict[str, list[str]] = defaultdict(list)
+    actors: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     exec_by_serial: dict[str, list[AuditRecord]] = defaultdict(list)
     for record in records:
         if record.event_type.upper() == "EXECVE":
@@ -125,6 +141,9 @@ def analyze(records: list[AuditRecord], min_severity: str = "low") -> dict[str, 
 
     def hit(rule: str, record: AuditRecord, fields: tuple[str, ...]) -> None:
         counts[rule] += 1
+        actor = record.fields.get("auid") or record.fields.get("uid") or record.fields.get("user")
+        if actor and actor not in {"unset", str(UNSET_AUID)}:
+            actors[rule][actor] += 1
         if len(examples[rule]) < 3:
             examples[rule].append(_example(record, fields))
 
@@ -170,6 +189,13 @@ def analyze(records: list[AuditRecord], min_severity: str = "low") -> dict[str, 
                 hit("failed_syscall", record, ("syscall", "comm", "exe", "exit"))
             if _basename(fields.get("comm", "")) in TIME_TOOLS:
                 hit("time_change", record, ("comm", "exe", "auid"))
+            if (tokens and tokens[0].startswith(TEMP_PREFIXES)) or fields.get("exe", "").startswith(
+                TEMP_PREFIXES
+            ):
+                hit("temp_execution", record, ("comm", "exe", "auid"))
+            joined_tokens = " ".join(tokens)
+            if any(token in joined_tokens for token in LOADER_TOKENS):
+                hit("loader_injection", record, ("comm", "exe", "auid"))
         if event in {"AVC", "USER_AVC"}:
             hit("avc_denial", record, ("comm", "exe", "path", "key"))
         if event == "USER_LOGIN" and _as_int(fields.get("uid")) == 0:
@@ -192,6 +218,11 @@ def analyze(records: list[AuditRecord], min_severity: str = "low") -> dict[str, 
         "credential_tool_exec": ("high", "credential dumping tool executed"),
         "enumeration_tool": ("medium", "host enumeration or privilege escalation tool executed"),
         "auditd_stop": ("high", "systemctl, service, or auditctl stops or disables auditing"),
+        "temp_execution": (
+            "high",
+            "executed binary or argument comes from a world-writable temp path",
+        ),
+        "loader_injection": ("high", "EXECVE uses LD_PRELOAD, LD_LIBRARY_PATH, or ld.so.preload"),
     }
     threshold = SEVERITY_RANK.get(min_severity, 2)
     findings: list[dict[str, Any]] = []
@@ -199,15 +230,16 @@ def analyze(records: list[AuditRecord], min_severity: str = "low") -> dict[str, 
         severity, message = meta[rule]
         if SEVERITY_RANK[severity] > threshold:
             continue
-        findings.append(
-            {
-                "rule": rule,
-                "severity": severity,
-                "count": count,
-                "examples": examples[rule],
-                "message": message,
-            }
-        )
+        finding: dict[str, Any] = {
+            "rule": rule,
+            "severity": severity,
+            "count": count,
+            "examples": examples[rule],
+            "message": message,
+        }
+        if actors.get(rule):
+            finding["actor"] = max(actors[rule].items(), key=lambda pair: (pair[1], pair[0]))[0]
+        findings.append(finding)
     findings.sort(key=lambda item: (SEVERITY_RANK[item["severity"]], item["rule"]))
     by_severity = dict.fromkeys(SEVERITY_RANK, 0)
     by_rule: dict[str, int] = {}
