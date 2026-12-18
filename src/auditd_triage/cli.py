@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,28 +10,31 @@ from typing import Any
 
 from auditd_triage import __version__
 from auditd_triage.analyzer import analyze
-from auditd_triage.parser import ParsedAuditLog, merge, parse_text
+from auditd_triage.gate import add_common_arguments, finish_output
+from auditd_triage.parser import (
+    ParsedAuditLog,
+    looks_like_auditbeat,
+    merge,
+    parse_auditbeat,
+    parse_text,
+)
+
+PROG = "auditd-triage"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="auditd-triage",
+        prog=PROG,
         description="Triage Linux auditd logs for rule tampering, denials and sensitive activity.",
     )
-    parser.add_argument("files", nargs="+", help="auditd log files to analyze.")
-    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
+    parser.add_argument("files", nargs="+", help="auditd log or Auditbeat JSON lines files.")
     parser.add_argument(
-        "--min-severity",
-        choices=("low", "medium", "high"),
-        default="low",
-        help="Only report findings at or above this severity (default: low).",
+        "--input-format",
+        choices=("auto", "auditd", "auditbeat"),
+        default="auto",
+        help="Input format: auditd text or Auditbeat/ECS JSON lines (default: auto).",
     )
-    parser.add_argument(
-        "--fail-on-findings",
-        action="store_true",
-        help="Exit with status 1 when at least one finding is reported.",
-    )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    add_common_arguments(parser, __version__, PROG)
     return parser
 
 
@@ -70,17 +72,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"warning: {raw_path}: {exc}", file=sys.stderr)
             continue
         scanned += 1
-        merge(parsed, parse_text(text, source=raw_path))
+        use_json = args.input_format == "auditbeat" or (
+            args.input_format == "auto" and looks_like_auditbeat(text)
+        )
+        if use_json:
+            merge(parsed, parse_auditbeat(text, source=raw_path))
+        else:
+            merge(parsed, parse_text(text, source=raw_path))
     result = analyze(parsed.records, min_severity=args.min_severity)
-    result["summary"]["files_scanned"] = scanned
     result["summary"]["malformed_lines"] = len(parsed.malformed_lines)
-    result["errors"] = errors
-    if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-    else:
-        print(render_text(result))
-    if scanned == 0 and errors:
-        return 2
-    if args.fail_on_findings and result["findings"]:
-        return 1
-    return 0
+    return finish_output(
+        result,
+        args,
+        PROG,
+        __version__,
+        render_text,
+        scanned=scanned,
+        errors=errors,
+    )

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auditd-triage"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline triage of Linux auditd logs for rule tampering, identity switches, AVC denials, sensitive watches and suspicious tools."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -46,7 +46,7 @@ auditd_triage = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=auditd_triage --cov-branch --cov-report=term-missing --cov-fail-under=85"
+addopts = "--cov=auditd_triage --cov-branch --cov-report=term-missing --cov-fail-under=90"
 pythonpath = ["src"]
 
 [tool.coverage.run]
